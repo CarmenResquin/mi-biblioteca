@@ -1,0 +1,20 @@
+{
+  "name": "mi-biblioteca",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Diario de libros, películas, series y documentales",
+  "scripts": {
+    "servidor": "node servidor-local.js",
+    "sync": "cap sync android",
+    "apk": "cap sync android && cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/share": "^7.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}

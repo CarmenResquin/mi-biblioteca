@@ -1,0 +1,8 @@
+{
+  "appId": "com.carmen.mibiblioteca",
+  "appName": "Mi Biblioteca",
+  "webDir": "app",
+  "android": {
+    "backgroundColor": "#fdf2f4"
+  }
+}

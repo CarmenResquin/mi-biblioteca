@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mi Biblioteca</string>
+    <string name="title_activity_main">Mi Biblioteca</string>
+    <string name="package_name">com.carmen.mibiblioteca</string>
+    <string name="custom_url_scheme">com.carmen.mibiblioteca</string>
+</resources>

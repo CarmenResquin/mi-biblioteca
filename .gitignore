@@ -1,0 +1,5 @@
+node_modules/
+Imágenes/
+.claude/
+build-apk.log
+*.apk
