@@ -24,6 +24,46 @@ App para el celular (PWA) para registrar libros, películas, series, documentale
 
 > Si olvidas la contraseña no se puede recuperar: se borran los datos del teléfono y se restaura el último respaldo del correo.
 
+## Opción A: enlace público (PWA)
+
+La app está publicada en **https://carmenresquin.github.io/mi-biblioteca/**
+
+- Quien tenga el enlace puede abrir la app **vacía**: tus datos nunca se suben, quedan solo en tu teléfono y cada persona tendría que crear su propio acceso.
+- El código está en el repositorio público https://github.com/CarmenResquin/mi-biblioteca (no contiene datos personales ni las imágenes de referencia).
+
+**Instalar en Android:** abre el enlace en Chrome → menú ⋮ → *Instalar app* (o *Agregar a pantalla principal*).
+
+**Publicar cambios** (después de modificar algo en `app/`), en la terminal de VS Code:
+
+```powershell
+git add -A
+git commit -m "Describe el cambio"
+git push
+```
+
+GitHub vuelve a publicar solo en ~1 minuto. En el teléfono la app toma la versión nueva la próxima vez que la abras con internet.
+
+## Opción B: APK para Android (100 % privada)
+
+En la terminal de VS Code, dentro de la carpeta `ReadingJournal`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\generar-apk.ps1
+```
+
+Esto deja el archivo **`MiBiblioteca.apk`** en esta carpeta. Para instalarlo:
+
+1. Pásalo al celular (cable USB, Google Drive, o envíatelo por correo/WhatsApp).
+2. Ábrelo desde el celular. Android pedirá permitir *Instalar apps desconocidas* para esa app (Archivos, Drive, etc.): acéptalo.
+3. Toca *Instalar*. Si Play Protect avisa que es una app desconocida, elige *Instalar de todas formas* (es tu app; no está en la Play Store).
+
+**Para actualizar:** vuelve a ejecutar el script e instala la nueva APK encima; tus datos se conservan.
+⚠️ Si **desinstalas** la app, se borran sus datos: haz un respaldo antes.
+
+Notas técnicas del script: usa el Java 21 instalado (`C:\Program Files\Java\jdk-21`) y los certificados de Windows, porque Avast inspecciona las conexiones seguras y Java no confía en su certificado por defecto.
+
+> La APK y el enlace web son apps separadas: cada una guarda sus propios datos. Para pasar datos de una a otra usa *Respaldo → Importar / sincronizar*.
+
 ## Probarla en la computadora
 
 ```powershell
@@ -31,19 +71,6 @@ node servidor-local.js
 ```
 
 Luego abre http://localhost:8765
-
-## Instalarla en el celular
-
-Para instalarse en el celular, la app necesita estar publicada en una dirección **https**. Opciones gratuitas:
-
-1. **Netlify Drop** (la más fácil): entra a https://app.netlify.com/drop y arrastra la carpeta `app`. Te da una dirección https.
-2. **GitHub Pages**: sube la carpeta `app` a un repositorio y activa Pages.
-
-Después, en el celular:
-- **Android (Chrome)**: abre la dirección → menú ⋮ → *Instalar app*.
-- **iPhone (Safari)**: abre la dirección → *Compartir* → *Agregar a inicio*.
-
-Tus datos **no** se suben a ese servidor: solo se descargan los archivos de la app, y todo lo que registras queda en tu teléfono.
 
 ## Archivos
 
@@ -53,3 +80,6 @@ Tus datos **no** se suben a ese servidor: solo se descargan los archivos de la a
 - `app/sw.js`: funcionamiento sin conexión
 - `app/manifest.webmanifest`, `app/icons/`: instalación como app
 - `servidor-local.js`: servidor para probar en la computadora
+- `generar-apk.ps1`: genera la APK
+- `android/`, `capacitor.config.json`, `package.json`: proyecto Android (Capacitor)
+- `.github/workflows/pages.yml`: publica la carpeta `app` en GitHub Pages
