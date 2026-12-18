@@ -5,8 +5,9 @@ App para el celular (PWA) para registrar libros, películas, series, documentale
 ## Qué incluye
 
 - **Inicio de sesión** con contraseña o PIN (se guarda cifrada con hash, solo en el teléfono).
+- **Desbloqueo con huella, rostro, PIN, patrón o contraseña del teléfono** (como las apps del banco). Se activa en *Ajustes → Seguridad*. La contraseña de la app siempre funciona como alternativa.
 - **Bloqueo automático configurable**: por inactividad (1 min a 1 h, o nunca) y al salir de la app (inmediato, 15 s, 30 s, 1 min, 5 min, 15 min o solo al cerrarla).
-- **7 temas**: Rosa, Café y flores, Clásico (máquina de escribir), Noche, Bosque, Lavanda y Océano.
+- **19 temas**: claros (Rosa, Café y flores, Clásico, Bosque, Lavanda, Océano, Cereza, Durazno, Girasol, Menta, Arena, Algodón de azúcar, Retro) y oscuros (Noche, Medianoche, Vino, Chocolate, Bosque de noche, Grafito).
 - **Tipos configurables**: Libro, Película, Serie y Documental vienen listos, y puedes crear otros (anime, manga, podcast…). En cada tipo eliges qué campos usar, cómo se llaman y en qué orden:
   géneros/trama, reparto/personajes, duración y dónde te quedaste, páginas, capítulos/episodios, fechas, lista de fechas de visualización, temas con íconos (❤️ 😊 💧 🌶️), observaciones, opinión, frase favorita, ¿lo recomiendo?, ¿lloré?… y campos propios (texto, número, fecha, opciones, sí/no).
 - **Capítulos/episodios** por temporada: cuánto dura cada uno, si lo viste completo o en qué minuto te quedaste, y la fecha en que lo viste. El progreso y el estado (Viendo / Terminado) se actualizan solos.
@@ -20,6 +21,10 @@ App para el celular (PWA) para registrar libros, películas, series, documentale
 - **Local**: todo se guarda automáticamente en el teléfono (IndexedDB).
 - **Por correo**: en *Ajustes → Enviar respaldo por correo* se genera un archivo con todo (incluidas las imágenes) y se abre el menú de compartir para mandarlo a tu Gmail/Outlook.
   En otro teléfono (o después de reinstalar), *Ajustes → Importar / sincronizar* con ese archivo: **combina** los datos y conserva la versión más reciente de cada ítem (los borrados también se sincronizan).
+- **Copia programada** (*Ajustes → Copia de seguridad programada*): eliges los días, la hora y el destino.
+  - **Local automática**: en la APK se guarda sola en `Documentos/MiBiblioteca` del teléfono (conserva las últimas 3 a 15) y además dentro de la app; en la web, dentro de la app. Se pueden restaurar desde *Ajustes → Copias guardadas en la app*.
+  - **Drive / correo**: a la hora programada aparece el aviso (en la APK, también una notificación con la app cerrada) y con un toque eliges Drive o Gmail.
+  - Android no deja que una app se ejecute sola estando cerrada: si a esa hora la app está cerrada, la copia local se hace en cuanto la abres o tocas la notificación. El envío a Drive siempre pide un toque, porque la app no tiene acceso a tu cuenta de Google.
 - La app te recuerda hacer un respaldo si pasan más de 14 días.
 
 > Si olvidas la contraseña no se puede recuperar: se borran los datos del teléfono y se restaura el último respaldo del correo.

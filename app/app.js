@@ -162,6 +162,18 @@ const THEMES = [
   { id: 'bosque', name: 'Bosque', sw: ['#edf1e8', '#5d7f57', '#2f3a2c'] },
   { id: 'lavanda', name: 'Lavanda', sw: ['#f4f1fb', '#8b7bc7', '#3d3552'] },
   { id: 'oceano', name: 'Océano', sw: ['#eef5f8', '#3f8aa6', '#24414d'] },
+  { id: 'cereza', name: 'Cereza', sw: ['#fff4f4', '#c8374d', '#4a2026'] },
+  { id: 'durazno', name: 'Durazno', sw: ['#fff4ec', '#f08a5d', '#5a3a2b'] },
+  { id: 'girasol', name: 'Girasol', sw: ['#fffaea', '#e0a100', '#4a3d16'] },
+  { id: 'menta', name: 'Menta', sw: ['#effaf6', '#3fae8c', '#1f4a3e'] },
+  { id: 'arena', name: 'Arena', sw: ['#f5f0e8', '#a68a64', '#3d342a'] },
+  { id: 'algodon', name: 'Algodón de azúcar', sw: ['#fdf5fb', '#b58bd9', '#f29cc0'] },
+  { id: 'retro', name: 'Retro', sw: ['#f6efe0', '#2a7f7a', '#d9822b'] },
+  { id: 'medianoche', name: 'Medianoche', sw: ['#0f1626', '#1b2540', '#7fb2ff'] },
+  { id: 'vino', name: 'Vino', sw: ['#1d1013', '#2c181d', '#e0788f'] },
+  { id: 'chocolate', name: 'Chocolate', sw: ['#1c1512', '#2a201b', '#d9a066'] },
+  { id: 'bosque-noche', name: 'Bosque de noche', sw: ['#121a14', '#1c2820', '#8fcf8a'] },
+  { id: 'grafito', name: 'Grafito', sw: ['#161616', '#232323', '#e8e8e8'] },
 ];
 
 const KINDS = {
@@ -299,6 +311,8 @@ function defaultSettings() {
     lastBackup: 0,
     allView: defaultView('updated', 'desc'),
     deleted: {},       // ids borrados (para sincronizar borrados entre teléfonos)
+    bio: null,         // desbloqueo con huella / bloqueo del teléfono
+    backup: null,      // copia de seguridad programada
   };
 }
 
@@ -478,9 +492,135 @@ function applyTheme() {
 }
 
 /* =========================================================
+   Desbloqueo con huella / bloqueo del teléfono
+   - En la APK: complemento NativeBiometric (huella, rostro, PIN, patrón o contraseña del teléfono)
+   - En la web: llave de acceso (WebAuthn) del teléfono, que también pide huella o bloqueo de pantalla
+   ========================================================= */
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+function derToRaw(der) {
+  // Firma ECDSA en formato DER -> r||s (64 bytes) que espera WebCrypto
+  let i = 2;
+  if (der[1] & 0x80) i += der[1] & 0x7f;
+  const read = () => { i++; const len = der[i++]; let v = der.slice(i, i + len); i += len; while (v.length > 32 && v[0] === 0) v = v.slice(1); const o = new Uint8Array(32); o.set(v, 32 - v.length); return o; };
+  const r = read(), s = read();
+  const out = new Uint8Array(64); out.set(r); out.set(s, 32);
+  return out;
+}
+const Bio = {
+  label: 'huella o bloqueo del teléfono',
+  async available() {
+    if (NATIVE) {
+      const p = plugin('NativeBiometric');
+      if (!p) return false;
+      try { const r = await p.isAvailable({ useFallback: true }); return !!(r.isAvailable || r.deviceIsSecure); } catch { return false; }
+    }
+    try {
+      return !!(window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+    } catch { return false; }
+  },
+  async nativeVerify() {
+    const p = plugin('NativeBiometric');
+    lockState.external = true;
+    try {
+      await p.verifyIdentity({ title: 'Mi Biblioteca', subtitle: 'Desbloquear', description: 'Usa tu huella o el bloqueo de tu teléfono', useFallback: true, maxAttempts: 5 });
+      return true;
+    } catch { return false; }
+  },
+  async enroll() {
+    if (NATIVE) return (await Bio.nativeVerify()) ? { type: 'native' } : null;
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: { name: 'Mi Biblioteca', id: location.hostname },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'mi-biblioteca', displayName: S.settings.userName || 'Mi Biblioteca' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+        timeout: 60000,
+        attestation: 'none',
+      },
+    });
+    if (!cred) return null;
+    const pub = cred.response.getPublicKey ? cred.response.getPublicKey() : null;
+    const alg = cred.response.getPublicKeyAlgorithm ? cred.response.getPublicKeyAlgorithm() : -7;
+    return { type: 'webauthn', id: b64u(cred.rawId), pub: pub ? b64u(pub) : '', alg };
+  },
+  async verify() {
+    const cfg = S.settings.bio;
+    if (!cfg) return false;
+    if (cfg.type === 'native') return NATIVE ? Bio.nativeVerify() : false;
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    const a = await navigator.credentials.get({
+      publicKey: { challenge, allowCredentials: [{ type: 'public-key', id: fromB64u(cfg.id) }], userVerification: 'required', timeout: 60000, rpId: location.hostname },
+    });
+    if (!a) return false;
+    const authData = new Uint8Array(a.response.authenticatorData);
+    if (!(authData[32] & 0x04)) return false; // el teléfono no verificó a la persona
+    const cdjBytes = new Uint8Array(a.response.clientDataJSON);
+    const cd = JSON.parse(new TextDecoder().decode(cdjBytes));
+    if (cd.type !== 'webauthn.get' || cd.challenge !== b64u(challenge) || cd.origin !== location.origin) return false;
+    if (!cfg.pub) return true;
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', cdjBytes));
+    const signed = new Uint8Array(authData.length + hash.length);
+    signed.set(authData); signed.set(hash, authData.length);
+    const sig = new Uint8Array(a.response.signature);
+    if (cfg.alg === -257) {
+      const key = await crypto.subtle.importKey('spki', fromB64u(cfg.pub), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+      return crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, sig, signed);
+    }
+    const key = await crypto.subtle.importKey('spki', fromB64u(cfg.pub), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, derToRaw(sig), signed);
+  },
+};
+
+async function tryBioUnlock(auto) {
+  if (!S.locked || !S.settings.bio || lockState.bioBusy) return;
+  if (auto && (document.hidden || now() - (lockState.lastBioAuto || 0) < 1500)) return;
+  lockState.bioBusy = true;
+  lockState.lastBioAuto = now();
+  const err = $('#lk-err');
+  try {
+    const ok = await Bio.verify();
+    if (ok) { lockState.fails = 0; unlock(); return; }
+    if (err && !auto) err.textContent = 'No se pudo verificar. Usa tu contraseña.';
+  } catch (e) {
+    if (err && e?.name !== 'NotAllowedError') err.textContent = 'No se pudo usar la huella. Usa tu contraseña.';
+  } finally {
+    lockState.bioBusy = false;
+  }
+}
+
+async function offerBioSetup() {
+  if (S.settings.bio || !(await Bio.available())) return;
+  openSheet(`
+    <h2>¿Desbloquear con huella?</h2>
+    <p>Puedes entrar con tu <b>huella, rostro, PIN, patrón o contraseña del teléfono</b>, como en las apps del banco. Tu contraseña de la app seguirá funcionando.</p>
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn" id="bs-no">Ahora no</button>
+      <button class="btn primary" id="bs-yes">Activar</button>
+    </div>`, (sh) => {
+    $('#bs-no', sh).onclick = closeSheet;
+    $('#bs-yes', sh).onclick = async () => { closeSheet(); await enableBio(); };
+  });
+}
+async function enableBio() {
+  try {
+    const cfg = await Bio.enroll();
+    if (!cfg) return toast('No se activó');
+    S.settings.bio = cfg;
+    await saveSettings();
+    toast('Desbloqueo con huella activado 🔓');
+  } catch (e) {
+    toast(e?.name === 'NotAllowedError' ? 'Cancelado' : 'Este teléfono no permite usar la huella aquí');
+  }
+  render();
+}
+
+/* =========================================================
    Inicio de sesión y bloqueo
    ========================================================= */
-const lockState = { lastActivity: now(), hiddenAt: 0, fails: 0, waitUntil: 0 };
+const lockState = { lastActivity: now(), hiddenAt: 0, fails: 0, waitUntil: 0, external: false, bioBusy: false, lastBioAuto: 0 };
 
 function showLock() {
   S.locked = true;
@@ -513,6 +653,7 @@ function showLock() {
       await saveSettings();
       unlock();
       toast('¡Bienvenida' + (name ? ', ' + name : '') + '! ✨');
+      setTimeout(offerBioSetup, 800);
     });
     setTimeout(() => $('#su-name')?.focus(), 50);
     return;
@@ -521,10 +662,11 @@ function showLock() {
     <form class="lock-box" id="lockForm" autocomplete="off">
       <div class="logo">🔒</div>
       <h1>${st.userName ? 'Hola, ' + esc(st.userName) : 'Mi Biblioteca'}</h1>
-      <p>Ingresa tu contraseña para continuar</p>
+      ${st.bio ? `<button class="btn primary block bio-btn" type="button" data-act="bio-unlock">👆 Usar huella o bloqueo del teléfono</button>
+        <p style="margin:14px 0 10px">o ingresa tu contraseña</p>` : '<p>Ingresa tu contraseña para continuar</p>'}
       <input class="input" id="lk-pass" type="password" placeholder="Contraseña" autocomplete="current-password">
       <div class="err" id="lk-err"></div>
-      <button class="btn primary block" type="submit">Entrar</button>
+      <button class="btn ${st.bio ? '' : 'primary'} block" type="submit">Entrar</button>
       <button class="link-btn" type="button" data-act="forgot">¿Olvidaste tu contraseña?</button>
     </form>`;
   $('#lockForm').addEventListener('submit', async (e) => {
@@ -543,7 +685,8 @@ function showLock() {
     if (lockState.fails >= 5) { lockState.waitUntil = now() + 30000; lockState.fails = 0; err.textContent = 'Demasiados intentos. Espera 30 s.'; }
     else err.textContent = 'Contraseña incorrecta.';
   });
-  setTimeout(() => $('#lk-pass')?.focus(), 50);
+  if (st.bio) setTimeout(() => tryBioUnlock(true), 350);
+  else setTimeout(() => $('#lk-pass')?.focus(), 50);
 }
 function unlock() {
   S.locked = false;
@@ -553,6 +696,7 @@ function unlock() {
   el.innerHTML = '';
   document.body.style.overflow = '';
   render();
+  setTimeout(() => checkScheduledBackups(), 600);
 }
 function lockNow() { if (S.settings.auth) showLock(); }
 
@@ -563,19 +707,32 @@ setInterval(() => {
   const idle = S.settings.lockIdleSec;
   if (idle > 0 && now() - lockState.lastActivity >= idle * 1000) lockNow();
 }, 5000);
+// Al abrir el selector de fotos, el menú de compartir o la huella, la app pasa a segundo plano:
+// eso no debe contar como "salir de la app".
+function expectExternal() { lockState.external = true; }
 function onAppHidden() {
-  if (!S.settings?.auth) return;
+  if (!S.settings?.auth || lockState.hiddenAt) return;
   lockState.hiddenAt = now();
-  if (S.settings.lockAwaySec === 0) lockNow();
+  if (S.settings.lockAwaySec === 0 && !lockState.external) lockNow();
 }
 function onAppShown() {
   if (!S.settings?.auth) return;
-  if (!S.locked && lockState.hiddenAt) {
-    const away = S.settings.lockAwaySec;
-    if (away >= 0 && now() - lockState.hiddenAt >= away * 1000) lockNow();
-  }
+  const hiddenAt = lockState.hiddenAt;
   lockState.hiddenAt = 0;
   lockState.lastActivity = now();
+  if (!hiddenAt) return;
+  const away = now() - hiddenAt;
+  if (lockState.external) {
+    lockState.external = false;
+    if (away < 10 * 60 * 1000) return;
+  }
+  if (!S.locked) {
+    const limit = S.settings.lockAwaySec;
+    if (limit >= 0 && away >= limit * 1000) lockNow();
+  } else if (S.settings.bio) {
+    setTimeout(() => tryBioUnlock(true), 300);
+  }
+  if (!S.locked) { S.cloudPromptShown = false; checkScheduledBackups(); }
 }
 document.addEventListener('visibilitychange', () => (document.hidden ? onAppHidden() : onAppShown()));
 // Eventos de la APK al pasar a segundo plano / volver
@@ -1276,6 +1433,7 @@ function renderSettings(app) {
       <div class="set-list">
         <button class="set-item" data-act="set-idle"><span class="ico">⏳</span><span class="txt"><b>Bloquear por inactividad</b><span>Si no la uso durante: ${optLabel(IDLE_OPTS, st.lockIdleSec)}</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="set-away"><span class="ico">🚪</span><span class="txt"><b>Bloquear al salir de la app</b><span>${optLabel(AWAY_OPTS, st.lockAwaySec)} después de salir</span></span><span class="chev">›</span></button>
+        <button class="set-item" data-act="set-bio"><span class="ico">👆</span><span class="txt"><b>Desbloquear con huella o bloqueo del teléfono</b><span>${st.bio ? 'Activado · huella, rostro, PIN, patrón o contraseña del teléfono' : 'Desactivado'}</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="set-pass"><span class="ico">🔑</span><span class="txt"><b>Cambiar contraseña</b><span>Contraseña o PIN de acceso</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="set-name"><span class="ico">🙋</span><span class="txt"><b>Nombre</b><span>${esc(st.userName || 'Sin nombre')}</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="lock"><span class="ico">🔒</span><span class="txt"><b>Bloquear ahora</b></span></button>
@@ -1293,6 +1451,8 @@ function renderSettings(app) {
     <div class="panel"><h3>🔄 Sincronizar y respaldar</h3>
       <p class="hint" style="margin:-4px 0 8px">Tus datos viven en este teléfono. Para no perderlos o pasarlos a otro dispositivo, envía un respaldo a tu correo y luego impórtalo donde quieras: se combinan sin duplicar.</p>
       <div class="set-list">
+        <button class="set-item" data-act="set-schedule"><span class="ico">⏰</span><span class="txt"><b>Copia de seguridad programada</b><span>${esc(scheduleSummary(st.backup))}</span></span><span class="chev">›</span></button>
+        <button class="set-item" data-act="snapshots"><span class="ico">🗂</span><span class="txt"><b>Copias guardadas en la app</b><span>Ver o restaurar copias automáticas</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="backup-email"><span class="ico">📧</span><span class="txt"><b>Enviar respaldo por correo</b><span>${st.lastBackup ? 'Último: ' + new Date(st.lastBackup).toLocaleString('es') : 'Nunca'}</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="backup-download"><span class="ico">💾</span><span class="txt"><b>${NATIVE ? 'Guardar respaldo en Drive / Archivos' : 'Descargar respaldo'}</b><span>Archivo .json con todo (incluye imágenes)</span></span><span class="chev">›</span></button>
         <button class="set-item" data-act="import"><span class="ico">📥</span><span class="txt"><b>Importar / sincronizar</b><span>Abre un respaldo (por ejemplo, el adjunto del correo)</span></span><span class="chev">›</span></button>
@@ -1385,10 +1545,191 @@ function downloadFile(file) {
 async function nativeShareFile(file, title, text) {
   const fs = plugin('Filesystem'), share = plugin('Share');
   if (!fs || !share) throw new Error('Complementos no disponibles');
+  expectExternal();
   const { uri } = await fs.writeFile({ path: file.name, data: await file.text(), directory: 'CACHE', encoding: 'utf8' });
   await share.share({ title, text, files: [uri], dialogTitle: title });
 }
-async function markBackedUp() { S.settings.lastBackup = now(); await saveSettings(); }
+/* ---------------- Respaldo programado ---------------- */
+const DAY_SHORT = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
+const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const defaultBackupCfg = () => ({ enabled: false, days: [0], time: '21:00', local: true, cloud: true, notify: true, keep: 5, lastLocal: 0, lastCloud: 0 });
+function slotAt(day, b) { const [hh, mm] = (b.time || '21:00').split(':').map(Number); day.setHours(hh || 0, mm || 0, 0, 0); return day; }
+// Último horario programado que ya pasó
+function lastSlot(b, t = now()) {
+  if (!b?.enabled || !b.days?.length) return 0;
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(t); d.setDate(d.getDate() - i); slotAt(d, b);
+    if (b.days.includes(d.getDay()) && d.getTime() <= t) return d.getTime();
+  }
+  return 0;
+}
+function nextSlot(b, t = now()) {
+  if (!b?.enabled || !b.days?.length) return 0;
+  for (let i = 0; i < 8; i++) {
+    const d = new Date(t); d.setDate(d.getDate() + i); slotAt(d, b);
+    if (b.days.includes(d.getDay()) && d.getTime() > t) return d.getTime();
+  }
+  return 0;
+}
+function scheduleSummary(b) {
+  if (!b.enabled || !b.days.length) return 'Desactivado';
+  const days = b.days.length === 7 ? 'Todos los días' : [...b.days].sort((x, y) => ((x + 6) % 7) - ((y + 6) % 7)).map((d) => DAY_NAMES[d]).join(', ');
+  const where = [b.local && 'en el teléfono', b.cloud && 'Drive/correo'].filter(Boolean).join(' + ');
+  return `${days} a las ${b.time} · ${where || 'sin destino'}`;
+}
+const backupStamp = () => { const d = new Date(); return `${todayStr()}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`; };
+
+// Copia local: se guarda dentro de la app (siempre) y, en la APK, también como archivo en Documentos/MiBiblioteca
+async function localAutoBackup() {
+  const b = S.settings.backup;
+  const json = JSON.stringify(buildBackup());
+  let snaps = (await DB.get('snapshots')) || [];
+  snaps.unshift({ at: now(), items: S.items.length, json });
+  snaps = snaps.slice(0, Math.max(1, b.keep || 5));
+  await DB.set('snapshots', snaps);
+  let fileSaved = false;
+  if (NATIVE) {
+    const fs = plugin('Filesystem');
+    try {
+      await fs.writeFile({ path: 'respaldo-automatico.json', data: json, directory: 'DATA', encoding: 'utf8' });
+      await fs.writeFile({ path: `MiBiblioteca/respaldo-${backupStamp()}.json`, data: json, directory: 'DOCUMENTS', encoding: 'utf8', recursive: true });
+      fileSaved = true;
+      const { files } = await fs.readdir({ path: 'MiBiblioteca', directory: 'DOCUMENTS' });
+      const names = files.map((f) => (typeof f === 'string' ? f : f.name)).filter((n) => /^respaldo-.*\.json$/.test(n)).sort().reverse();
+      for (const n of names.slice(Math.max(1, b.keep || 5))) await fs.deleteFile({ path: `MiBiblioteca/${n}`, directory: 'DOCUMENTS' }).catch(() => {});
+    } catch (e) { console.warn('No se pudo guardar el archivo de respaldo', e); }
+  }
+  b.lastLocal = now();
+  await saveSettings();
+  return fileSaved;
+}
+
+async function checkScheduledBackups() {
+  const b = S.settings?.backup;
+  if (!b?.enabled || S.locked) return;
+  const slot = lastSlot(b);
+  if (!slot) return;
+  if (b.local && slot > (b.lastLocal || 0)) {
+    const file = await localAutoBackup();
+    toast(file ? 'Copia automática guardada en Documentos/MiBiblioteca 💾' : 'Copia automática guardada en la app 💾', 3000);
+  }
+  if (b.cloud && slot > (b.lastCloud || 0) && !S.cloudPromptShown && !$('.sheet')) {
+    S.cloudPromptShown = true;
+    openSheet(`
+      <h2>Hora de tu respaldo ☁️</h2>
+      <p>Toca <b>Enviar ahora</b> y elige <b>Drive</b> o tu <b>correo</b> en el menú que aparece.</p>
+      <div class="btn-row" style="margin-top:14px">
+        <button class="btn" id="cp-later">Más tarde</button>
+        <button class="btn primary" id="cp-now">Enviar ahora</button>
+      </div>`, (sh) => {
+      $('#cp-later', sh).onclick = closeSheet;
+      $('#cp-now', sh).onclick = async () => { closeSheet(); await backupByEmail(); };
+    });
+  }
+}
+setInterval(() => { if (!document.hidden) checkScheduledBackups(); }, 60000);
+
+// Recordatorios del sistema (solo en la APK): aparecen aunque la app esté cerrada
+async function scheduleBackupNotifications() {
+  if (!NATIVE) return;
+  const ln = plugin('LocalNotifications');
+  if (!ln) return;
+  try {
+    await ln.cancel({ notifications: [0, 1, 2, 3, 4, 5, 6].map((d) => ({ id: 7000 + d })) });
+    const b = S.settings.backup;
+    if (!b.enabled || !b.notify || !b.days.length) return;
+    let perm = await ln.checkPermissions();
+    if (perm.display !== 'granted') perm = await ln.requestPermissions();
+    if (perm.display !== 'granted') { toast('Activa las notificaciones para recibir el recordatorio', 3500); return; }
+    const [hour, minute] = b.time.split(':').map(Number);
+    await ln.schedule({
+      notifications: b.days.map((d) => ({
+        id: 7000 + d,
+        title: 'Mi Biblioteca 💾',
+        body: b.cloud ? 'Es hora de tu copia de seguridad. Toca para enviarla a Drive o a tu correo.' : 'Es hora de tu copia de seguridad. Toca para guardarla.',
+        schedule: { on: { weekday: d + 1, hour, minute }, allowWhileIdle: true },
+        extra: { type: 'backup' },
+      })),
+    });
+  } catch (e) { console.warn('Notificaciones', e); }
+}
+
+function openBackupSchedule() {
+  const b = clone(S.settings.backup);
+  const render = (sh) => {
+    $('#bk-days', sh).innerHTML = [1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" data-d="${d}" class="${b.days.includes(d) ? 'on' : ''}" aria-label="${DAY_NAMES[d]}">${DAY_SHORT[d]}</button>`).join('');
+    $$('#bk-days button', sh).forEach((btn) => btn.onclick = () => {
+      const d = +btn.dataset.d;
+      b.days = b.days.includes(d) ? b.days.filter((x) => x !== d) : [...b.days, d];
+      render(sh);
+    });
+  };
+  openSheet(`
+    <h2>Copia de seguridad programada</h2>
+    <div class="field" style="flex-direction:row;align-items:center;justify-content:space-between"><label>Activar</label>
+      <label class="switch"><input type="checkbox" id="bk-on" ${b.enabled ? 'checked' : ''}><span></span></label></div>
+    <div class="field"><label>Días</label><div class="seg days-seg" id="bk-days"></div>
+      <div class="btn-row" style="margin-top:6px"><button type="button" class="btn small" id="bk-all">Todos</button><button type="button" class="btn small" id="bk-week">Lun a vie</button><button type="button" class="btn small" id="bk-sun">Solo domingo</button></div></div>
+    <div class="field"><label>Hora</label><input class="input" type="time" id="bk-time" value="${esc(b.time)}"></div>
+    <div class="field" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
+      <div><label>💾 Copia local automática</label><div class="hint">${NATIVE ? 'Se guarda sola en el teléfono (Documentos/MiBiblioteca) y dentro de la app.' : 'Se guarda sola dentro de la app (puedes restaurarla desde Ajustes).'}</div></div>
+      <label class="switch"><input type="checkbox" id="bk-local" ${b.local ? 'checked' : ''}><span></span></label></div>
+    <div class="field" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
+      <div><label>☁️ Enviar a Drive / correo</label><div class="hint">A la hora indicada te aparece el aviso y con un toque eliges Drive o tu correo.</div></div>
+      <label class="switch"><input type="checkbox" id="bk-cloud" ${b.cloud ? 'checked' : ''}><span></span></label></div>
+    ${NATIVE ? `<div class="field" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px">
+      <div><label>🔔 Notificación</label><div class="hint">Te avisa aunque la app esté cerrada.</div></div>
+      <label class="switch"><input type="checkbox" id="bk-notify" ${b.notify ? 'checked' : ''}><span></span></label></div>` : ''}
+    <div class="field"><label>Copias locales a conservar</label><select class="input" id="bk-keep">${[3, 5, 7, 10, 15].map((n) => `<option ${b.keep === n ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <p class="small-note">${NATIVE ? 'Android no permite que una app se ejecute sola estando cerrada sin tu permiso: si a la hora programada la app está cerrada, la copia local se hace en cuanto la abras (o al tocar la notificación).' : 'En la versión web el respaldo se hace al abrir la app después de la hora programada. Para avisos con la app cerrada, usa la APK.'}</p>
+    <button class="btn primary block" id="bk-ok" style="margin-top:8px">Guardar</button>`, (sh) => {
+    render(sh);
+    $('#bk-all', sh).onclick = () => { b.days = [0, 1, 2, 3, 4, 5, 6]; render(sh); };
+    $('#bk-week', sh).onclick = () => { b.days = [1, 2, 3, 4, 5]; render(sh); };
+    $('#bk-sun', sh).onclick = () => { b.days = [0]; render(sh); };
+    $('#bk-ok', sh).onclick = async () => {
+      b.enabled = $('#bk-on', sh).checked;
+      b.time = $('#bk-time', sh).value || '21:00';
+      b.local = $('#bk-local', sh).checked;
+      b.cloud = $('#bk-cloud', sh).checked;
+      if ($('#bk-notify', sh)) b.notify = $('#bk-notify', sh).checked;
+      b.keep = +$('#bk-keep', sh).value;
+      if (b.enabled && !b.days.length) return toast('Elige al menos un día');
+      // Lo programado empieza a contar desde ahora
+      b.lastLocal = Math.max(b.lastLocal || 0, now());
+      b.lastCloud = Math.max(b.lastCloud || 0, now());
+      S.settings.backup = b;
+      await saveSettings();
+      await scheduleBackupNotifications();
+      closeSheet();
+      const nx = nextSlot(b);
+      toast(b.enabled && nx ? `Próxima copia: ${DAY_NAMES[new Date(nx).getDay()]} ${b.time}` : 'Copia programada desactivada', 3000);
+      renderSettings($('#app'));
+    };
+  });
+}
+
+async function openSnapshots() {
+  const snaps = (await DB.get('snapshots')) || [];
+  openSheet(`
+    <h2>Copias guardadas en la app</h2>
+    ${snaps.length ? `<div class="set-list">${snaps.map((s, i) => `<button class="set-item" data-i="${i}"><span class="ico">🗂</span><span class="txt"><b>${new Date(s.at).toLocaleString('es')}</b><span>${s.items} ítems · ${(s.json.length / 1048576).toFixed(1)} MB</span></span><span class="chev">›</span></button>`).join('')}</div>`
+      : '<p class="hint">Aún no hay copias automáticas.</p>'}
+    <button class="btn block" id="sn-now" style="margin-top:12px">💾 Hacer una copia ahora</button>`, (sh) => {
+    $$('[data-i]', sh).forEach((b) => b.onclick = async () => {
+      const s = snaps[+b.dataset.i];
+      if (!confirm(`¿Restaurar la copia del ${new Date(s.at).toLocaleString('es')}? Se reemplazará lo que tienes ahora.`)) return;
+      await importData(JSON.parse(s.json), true);
+    });
+    $('#sn-now', sh).onclick = async () => {
+      const file = await localAutoBackup();
+      toast(file ? 'Copia guardada en Documentos/MiBiblioteca 💾' : 'Copia guardada en la app 💾');
+      openSnapshots();
+    };
+  });
+}
+
+async function markBackedUp() { S.settings.lastBackup = now(); if (S.settings.backup) S.settings.backup.lastCloud = now(); await saveSettings(); }
 async function backupByEmail() {
   const file = backupFile();
   const subject = `Respaldo Mi Biblioteca ${fmtDate(todayStr())}`;
@@ -1406,6 +1747,7 @@ async function backupByEmail() {
   }
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
+      expectExternal();
       await navigator.share({ files: [file], title: subject, text });
       await markBackedUp();
       toast('Respaldo compartido ✔️');
@@ -1677,7 +2019,7 @@ const ACT = {
     S.draft = null; S.dirty = false;
     go(el.getAttribute('href'));
   },
-  'cover-pick': () => $('#coverFile').click(),
+  'cover-pick': () => { expectExternal(); $('#coverFile').click(); },
   'cover-url': () => {
     openTextSetting('Enlace de la imagen', S.draft.cover?.startsWith('http') ? S.draft.cover : '', 'https://…', 'url', async (v) => { if (v) { S.draft.cover = v; S.dirty = true; } });
   },
@@ -1746,6 +2088,17 @@ const ACT = {
   'set-idle': () => pickOption('Bloquear por inactividad', IDLE_OPTS, S.settings.lockIdleSec, async (v) => { S.settings.lockIdleSec = v; await saveSettings(); }),
   'set-away': () => pickOption('Bloquear al salir de la app', AWAY_OPTS, S.settings.lockAwaySec, async (v) => { S.settings.lockAwaySec = v; await saveSettings(); }),
   'set-pass': () => openPasswordSheet(),
+  'set-bio': async () => {
+    if (S.settings.bio) {
+      if (!confirm('¿Desactivar el desbloqueo con huella? Seguirás entrando con tu contraseña.')) return;
+      S.settings.bio = null; await saveSettings(); render(); return;
+    }
+    if (!(await Bio.available())) return toast(NATIVE ? 'Configura una huella o bloqueo de pantalla en tu teléfono primero' : 'Este navegador no permite usar la huella. Usa la APK o Chrome.', 4000);
+    await enableBio();
+  },
+  'bio-unlock': () => tryBioUnlock(false),
+  'set-schedule': () => openBackupSchedule(),
+  snapshots: () => openSnapshots(),
   'set-name': () => openTextSetting('Tu nombre', S.settings.userName, 'Nombre', 'text', async (v) => { S.settings.userName = v; await saveSettings(); }),
   'set-email': () => openTextSetting('Correo para respaldos', S.settings.backupEmail, 'tucorreo@ejemplo.com', 'email', async (v) => { S.settings.backupEmail = v; await saveSettings(); }),
   'backup-email': () => backupByEmail(),
@@ -1757,7 +2110,7 @@ const ACT = {
     }
     downloadFile(backupFile()); await markBackedUp(); toast('Respaldo descargado 💾'); render();
   },
-  import: () => $('#importFile').click(),
+  import: () => { expectExternal(); $('#importFile').click(); },
   install: async () => { if (!S.installEvt) return; S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; render(); },
   'install-help': () => openSheet(`
     <h2>Instalar en el teléfono</h2>
@@ -1847,6 +2200,7 @@ async function init() {
     return;
   }
   S.settings = { ...defaultSettings(), ...((await DB.get('settings')) || {}) };
+  S.settings.backup = { ...defaultBackupCfg(), ...(S.settings.backup || {}) };
   S.types = (await DB.get('types')) || defaultTypes();
   S.types.forEach((t) => { t.view = { ...defaultView(), ...(t.view || {}) }; t.genres = t.genres || []; t.scales = t.scales || []; });
   if (!(await DB.get('types'))) await saveTypes();
@@ -1855,6 +2209,7 @@ async function init() {
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   nav.stack = [location.hash || '#/'];
   showLock();
+  if (S.settings.backup.enabled) scheduleBackupNotifications();
   if (!NATIVE && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

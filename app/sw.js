@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin conexión.
-const CACHE = 'mi-biblioteca-v2';
+const CACHE = 'mi-biblioteca-v3';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'fonts/fonts.css', 'fonts/DancingScript-600.woff2', 'fonts/Nunito-400.woff2', 'fonts/SpecialElite-400.woff2'];
